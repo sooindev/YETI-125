@@ -2,6 +2,7 @@ package com.irion.integration.chzzk;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -13,13 +14,25 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BinaryOperator;
 import java.util.function.Supplier;
 
-/** 치지직 목록 캐시. 만료 시 한 스레드만 갱신 */
+/**
+ * 치지직 목록 캐시. 만료 시 한 스레드만 갱신.
+ *
+ * 만료된 값이 있으면 그 값을 바로 돌려주고 갱신은 뒤에서 한다(stale-while-revalidate).
+ * 예전에는 갱신하는 동안 같은 목록을 원하는 요청이 전부 락 앞에서 치지직 응답을 기다렸다.
+ * 값이 아예 없을 때(기동 직후, 첫 수신 실패)만 요청이 직접 받아 온다
+ */
 @Service
-public class LiveFeedService {
+public class LiveFeedService implements DisposableBean {
 
     private static final Logger logger = LoggerFactory.getLogger(LiveFeedService.class);
 
@@ -62,6 +75,35 @@ public class LiveFeedService {
 
     /** 확장 진행 중 여부. 확장은 락 밖에서, 겹치면 있는 만큼만 */
     private final AtomicBoolean clipsExtending = new AtomicBoolean(false);
+
+    /** 뒤에서 도는 갱신이 있는지. 캐시마다 하나만 — 몰려도 예약은 한 번 */
+    private final AtomicBoolean liveStatusRefreshing = new AtomicBoolean(false);
+    private final AtomicBoolean clipsRefreshing = new AtomicBoolean(false);
+    private final AtomicBoolean videosRefreshing = new AtomicBoolean(false);
+
+    /**
+     * 뒤에서 하는 갱신용. 캐시 셋이 각자 한 번에 하나씩만 돌아 셋이면 충분하다.
+     * 클립 전량 갱신(수 초)이 방송 상태 갱신을 붙잡지 않게 한 줄로 세우지 않는다.
+     * 데몬 스레드 — 종료 처리를 놓쳐도 톰캣이 내려가는 것을 막지 않는다
+     */
+    private final ExecutorService refreshPool = Executors.newFixedThreadPool(3, new java.util.concurrent.ThreadFactory() {
+        private final AtomicInteger seq = new AtomicInteger();
+
+        @Override
+        public Thread newThread(Runnable task) {
+            Thread thread = new Thread(task, "chzzk-refresh-" + seq.incrementAndGet());
+            thread.setDaemon(true);
+            return thread;
+        }
+    });
+
+    /** 테스트가 바꿔 끼운다 — 그 자리에서 돌리거나, 쌓아 두었다가 원하는 때 돌린다 */
+    private Executor refresher = refreshPool;
+
+    @Override
+    public void destroy() {
+        refreshPool.shutdownNow();
+    }
 
     /** 클립 조각과 다음 커서. chzzk 페이징은 offset 이 아니라 커서 */
     public static final class ClipFeed {
@@ -113,12 +155,14 @@ public class LiveFeedService {
 
     /** 방송 상태. 실패 시 null */
     public Map<String, Object> getLiveStatus() {
-        return cached("방송 상태", liveStatusCache, liveStatusLock, LIVE_CACHE_DURATION, chzzk::fetchLiveStatus);
+        return cached("방송 상태", liveStatusCache, liveStatusLock, liveStatusRefreshing,
+                LIVE_CACHE_DURATION, chzzk::fetchLiveStatus, null);
     }
 
     /** 클립을 need 개까지. 실패 시 null */
     public ClipFeed getClips(int need) {
-        ClipFeed feed = cached("클립", clipsCache, clipsLock, CACHE_DURATION, this::loadClips);
+        ClipFeed feed = cached("클립", clipsCache, clipsLock, clipsRefreshing,
+                CACHE_DURATION, this::loadClips, LiveFeedService::deeperFeed);
         return (feed == null) ? null : extendClips(feed, need);
     }
 
@@ -192,16 +236,53 @@ public class LiveFeedService {
 
     /** 다시보기 목록. 실패 시 null */
     public List<Map<String, Object>> getVideos() {
-        return cached("다시보기", videosCache, videosLock, CACHE_DURATION, this::loadVideos);
+        return cached("다시보기", videosCache, videosLock, videosRefreshing,
+                CACHE_DURATION, this::loadVideos, null);
     }
 
-    /** 인기 클립 첫 묶음 */
+    /**
+     * 클립 목록 적재 — 처음이면 첫 묶음, 갱신이면 받아 둔 깊이까지.
+     *
+     * 예전에는 갱신 때도 첫 묶음(100개)만 받아 전량 목록을 갈아치웠다. 그러면 10분마다
+     * 목록이 100개로 줄어, 다시 채워지는 몇 초 사이 클립 상세는 503,
+     * 사이트맵은 일부만 나갔다. 이제는 이전 목록만큼 다 받은 뒤에야 바꾼다
+     */
     private ClipFeed loadClips() {
-        ClipFeed feed = new ClipFeed(new ArrayList<Map<String, Object>>(), null, null);
-        feed = fetchMoreClips(feed, CLIP_INITIAL_PAGES);
+        Snapshot<ClipFeed> snapshot = clipsCache.get();
+        ClipFeed previous = (snapshot != null) ? snapshot.value : null;
 
-        // 빈 목록 캐시 금지 — 장애가 10분간 굳음
-        return feed.clips.isEmpty() ? null : feed;
+        ClipFeed empty = new ClipFeed(new ArrayList<Map<String, Object>>(), null, null);
+
+        if (previous == null) {
+            ClipFeed feed = fetchMoreClips(empty, CLIP_INITIAL_PAGES);
+            // 빈 목록 캐시 금지 — 장애가 10분간 굳음
+            return feed.clips.isEmpty() ? null : feed;
+        }
+
+        // 끝까지 받아 둔 목록이면 이번에도 끝까지 — 그사이 늘어난 클립까지 담는다
+        int target = previous.canGrow()
+                ? Math.max(previous.size(), CLIP_INITIAL_PAGES * ChzzkClient.CLIP_PAGE_SIZE)
+                : CLIP_MAX;
+        int pages = (target + ChzzkClient.CLIP_PAGE_SIZE - 1) / ChzzkClient.CLIP_PAGE_SIZE;
+
+        ClipFeed feed = fetchMoreClips(empty, pages);
+
+        // 중간에 끊겼으면 실패로 친다 — 덜 받은 목록으로 바꾸면 고치려던 일이 그대로 난다.
+        // null 이면 cached() 가 이전 목록을 유지하고 백오프 후 다시 시도한다
+        if (feed.clips.isEmpty() || (feed.size() < target && feed.canGrow())) {
+            return null;
+        }
+        return feed;
+    }
+
+    /**
+     * 갱신 결과와 그사이 캐시에 놓인 목록 중 깊은 쪽.
+     * 갱신이 받는 동안 다른 요청이 목록을 더 늘려 두었으면 그것을 남긴다 —
+     * 얕은 쪽으로 바꾸면 다음 상세 요청이 다시 전량을 받으러 간다.
+     * 남긴 목록은 다음 갱신 때 그 깊이로 새로 받는다
+     */
+    private static ClipFeed deeperFeed(ClipFeed current, ClipFeed loaded) {
+        return (current != null && current.size() > loaded.size()) ? current : loaded;
     }
 
     /** need 개까지 확장. 적재 시각 갱신으로 더보기 중 TTL 만료 방지 */
@@ -348,48 +429,122 @@ public class LiveFeedService {
         }
     }
 
+    /** 지금 값을 그대로 써도 되는가 — 신선하거나, 백오프 중이라 다시 부르면 안 되거나 */
+    private static <T> boolean usable(Snapshot<T> snapshot, long ttl) {
+        return snapshot != null && (snapshot.isFresh(ttl) || snapshot.inBackoff());
+    }
+
     /**
-     * 만료 시 갱신. 한 스레드만 진입, 실패하면 만료값이라도 반환.
-     * 락 안에서도 백오프 확인 — 줄 서 있던 스레드가 첫 실패를 보고 물러나야 함
+     * 만료 시 갱신. 한 스레드만 외부를 부르고, 실패하면 만료값이라도 반환.
+     *
+     * 만료값이 있으면 기다리지 않는다 — 그 값을 바로 돌려주고 갱신은 뒤로 넘긴다.
+     * 값이 아예 없을 때만 요청이 직접 받아 오며, 그때는 한 스레드만 들어가고 나머지는
+     * 락 앞에서 그 결과를 기다린다. 락 안에서도 백오프 확인 — 줄 서 있던 스레드가
+     * 첫 실패를 보고 물러나야 함
+     *
+     * @param keep 갱신 결과와 그사이 캐시에 놓인 값 중 무엇을 남길지. null 이면 갱신 결과
      */
     private <T> T cached(String name, AtomicReference<Snapshot<T>> ref, Object lock,
-                         long ttl, Supplier<T> loader) {
+                         AtomicBoolean refreshing, long ttl, Supplier<T> loader,
+                         BinaryOperator<T> keep) {
 
         Snapshot<T> snapshot = ref.get();
-        if (snapshot != null && (snapshot.isFresh(ttl) || snapshot.inBackoff())) {
+        if (usable(snapshot, ttl)) {
             return snapshot.value;
+        }
+
+        if (snapshot != null && snapshot.value != null) {
+            refreshInBackground(name, ref, lock, refreshing, ttl, loader, keep);
+
+            // 갱신이 그 자리에서 끝났으면(테스트의 실행기) 새 값, 아니면 만료값
+            Snapshot<T> latest = ref.get();
+            return (latest != null && latest.value != null) ? latest.value : snapshot.value;
         }
 
         synchronized (lock) {
             // 대기 중 다른 스레드가 갱신했거나 실패했을 수 있음
             snapshot = ref.get();
-            if (snapshot != null && (snapshot.isFresh(ttl) || snapshot.inBackoff())) {
+            if (usable(snapshot, ttl)) {
                 return snapshot.value;
             }
+            return load(name, ref, lock, loader, keep);
+        }
+    }
 
-            // 상태 전환 시에만 로그를 남기려고 미리 확인
-            boolean wasFailing = snapshot != null && snapshot.failedAt != 0;
-            String thrown = null;
+    /**
+     * 갱신을 뒤로 예약. 이미 돌고 있으면 아무것도 하지 않는다 —
+     * 만료 직후 요청이 몰려도 외부 호출은 한 번
+     */
+    private <T> void refreshInBackground(String name, AtomicReference<Snapshot<T>> ref, Object lock,
+                                         AtomicBoolean refreshing, long ttl, Supplier<T> loader,
+                                         BinaryOperator<T> keep) {
 
+        if (!refreshing.compareAndSet(false, true)) {
+            return;
+        }
+
+        Runnable task = () -> {
             try {
-                T loaded = loader.get();
-                if (loaded != null) {
-                    if (wasFailing) {
-                        logger.info("치지직 {} 갱신이 다시 됩니다", name);
-                    }
-                    // 성공 — 실패 기록 제거
-                    ref.set(new Snapshot<>(loaded, System.currentTimeMillis(), 0L));
-                    return loaded;
+                // 예약과 실행 사이에 다른 갱신이 끝났을 수 있다
+                if (!usable(ref.get(), ttl)) {
+                    load(name, ref, lock, loader, keep);
                 }
-            } catch (Exception e) {
-                // 여기까지 왔으면 호출이 아니라 파싱이 깨진 것 — 원인을 들고 간다
-                thrown = e.getClass().getSimpleName()
-                        + (e.getMessage() != null ? ": " + e.getMessage() : "");
+            } catch (Throwable t) {
+                // 여기서 새면 실행기 스레드가 조용히 죽고 원인도 남지 않는다
+                logger.warn("치지직 {} 갱신 중 예기치 못한 오류", name, t);
+            } finally {
+                refreshing.set(false);
+            }
+        };
+
+        try {
+            refresher.execute(task);
+        } catch (RejectedExecutionException e) {
+            // 톰캣이 내려가는 중 — 만료값으로 버틴다
+            refreshing.set(false);
+        }
+    }
+
+    /**
+     * 외부 호출은 락 밖에서, 결과 반영만 락 안에서.
+     * 받는 데 수 초가 걸려도(클립 전량) 같은 락을 잠깐 쓰는 확장이 그동안 묶이지 않는다
+     */
+    private <T> T load(String name, AtomicReference<Snapshot<T>> ref, Object lock,
+                       Supplier<T> loader, BinaryOperator<T> keep) {
+
+        T loaded = null;
+        String thrown = null;
+
+        try {
+            loaded = loader.get();
+        } catch (Exception e) {
+            // 여기까지 왔으면 호출이 아니라 파싱이 깨진 것 — 원인을 들고 간다
+            thrown = e.getClass().getSimpleName()
+                    + (e.getMessage() != null ? ": " + e.getMessage() : "");
+        }
+
+        synchronized (lock) {
+            Snapshot<T> current = ref.get();
+
+            // 상태 전환 시에만 로그를 남기려고 확인
+            boolean wasFailing = current != null && current.failedAt != 0;
+
+            if (loaded != null) {
+                if (wasFailing) {
+                    logger.info("치지직 {} 갱신이 다시 됩니다", name);
+                }
+                T kept = (keep != null && current != null && current.value != null)
+                        ? keep.apply(current.value, loaded)
+                        : loaded;
+
+                // 성공 — 실패 기록 제거
+                ref.set(new Snapshot<>(kept, System.currentTimeMillis(), 0L));
+                return kept;
             }
 
             // 값 유지, 실패 시각만 갱신. 버리면 백오프 동안 화면이 빔
-            T stale = (snapshot != null) ? snapshot.value : null;
-            long staleAt = (snapshot != null) ? snapshot.loadedAt : 0L;
+            T stale = (current != null) ? current.value : null;
+            long staleAt = (current != null) ? current.loadedAt : 0L;
 
             // 실패 시작 시에만. 매번 남기면 장애 하루에 수천 줄
             if (!wasFailing) {

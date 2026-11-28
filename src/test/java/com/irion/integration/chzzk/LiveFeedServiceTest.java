@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -621,6 +622,175 @@ public class LiveFeedServiceTest {
         assertEquals(LiveFeedService.CLIP_MAX, feed.size());
     }
 
+    // ── 뒤에서 갱신 (stale-while-revalidate) ─────────────
+    // 만료값이 있으면 요청은 치지직을 기다리지 않는다. 갱신은 한 번만, 뒤에서
+
+    @Test
+    public void 만료된_값이_있으면_기다리지_않고_바로_돌려준다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.liveStatus = liveStatus(true);
+        HeldRefreshes held = new HeldRefreshes();
+        LiveFeedService service = serviceWith(chzzk, held);
+
+        service.getLiveStatus();
+        expire(service, "liveStatusCache");
+        chzzk.liveStatus = liveStatus(false);
+
+        Map<String, Object> status = service.getLiveStatus();
+
+        assertEquals("요청 스레드가 치지직을 부르면 안 된다", 1, chzzk.liveCalls.get());
+        assertEquals("갱신이 끝나기 전에는 만료값", Boolean.TRUE, status.get("isLive"));
+        assertEquals("갱신은 뒤로 예약돼야 한다", 1, held.queued.size());
+
+        held.runAll();
+
+        assertEquals(2, chzzk.liveCalls.get());
+        assertEquals("갱신이 끝나면 새 값", Boolean.FALSE, service.getLiveStatus().get("isLive"));
+    }
+
+    @Test
+    public void 만료_직후_몰려도_갱신은_한_번만_예약한다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.liveStatus = liveStatus(true);
+        HeldRefreshes held = new HeldRefreshes();
+        LiveFeedService service = serviceWith(chzzk, held);
+
+        service.getLiveStatus();
+        expire(service, "liveStatusCache");
+
+        runConcurrently(20, service::getLiveStatus);
+
+        assertEquals("20 건이 몰려도 예약은 한 번이어야 한다", 1, held.queued.size());
+        held.runAll();
+        assertEquals(2, chzzk.liveCalls.get());
+    }
+
+    /**
+     * 고치려던 장애 그대로 — 예전에는 만료되면 목록이 첫 묶음(100개)으로 바뀌어
+     * 다시 채워지는 동안 101번째 이후 클립 상세가 503, 사이트맵은 일부만 나갔다
+     */
+    @Test
+    public void 뒤에서_갱신하는_동안에도_전량_목록이_줄지_않는다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.clipPage = finiteClipPages(34);
+        HeldRefreshes held = new HeldRefreshes();
+        LiveFeedService service = serviceWith(chzzk, held);
+
+        int full = 34 * ChzzkClient.CLIP_PAGE_SIZE;
+        assertEquals(full, service.getAllClips().size());
+        int callsBefore = chzzk.clipCalls.get();
+
+        expire(service, "clipsCache");
+        chzzk.clipPage = finiteClipPagesFrom(callsBefore, 34);
+
+        LiveFeedService.ClipLookup lookup = service.findClip("clip-1500");
+        assertNotNull("만료 직후에도 깊은 곳의 클립을 찾아야 한다 (503 이면 안 된다)", lookup.getClip());
+        assertTrue(lookup.isComplete());
+        assertEquals("사이트맵·최신순이 일부만 받으면 안 된다", full, service.getAllClips().size());
+        assertEquals("요청 스레드가 다시 받으러 가면 안 된다", callsBefore, chzzk.clipCalls.get());
+
+        held.runAll();
+
+        assertEquals("갱신은 전량을 한 번에 다시 받는다", callsBefore + 34, chzzk.clipCalls.get());
+        LiveFeedService.ClipFeed refreshed = service.getAllClips();
+        assertEquals(full, refreshed.size());
+        assertFalse(refreshed.canGrow());
+    }
+
+    @Test
+    public void 만료된_뒤에도_목록이_첫_묶음으로_줄지_않는다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.clipPage = finiteClipPages(34);
+        LiveFeedService service = serviceWith(chzzk);
+
+        int full = 34 * ChzzkClient.CLIP_PAGE_SIZE;
+        service.getAllClips();
+
+        expire(service, "clipsCache");
+        chzzk.clipPage = finiteClipPagesFrom(chzzk.clipCalls.get(), 34);
+
+        // 홈의 인기 클립 6개 요청이 갱신을 일으켜도 전량은 남는다
+        assertEquals(full, service.getClips(6).size());
+    }
+
+    /** 덜 받은 목록으로 바꾸면 고치려던 일이 그대로 난다 — 실패로 치고 이전 목록을 둔다 */
+    @Test
+    public void 갱신이_중간에_끊기면_이전_목록을_유지한다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.clipPage = finiteClipPages(34);
+        LiveFeedService service = serviceWith(chzzk);
+
+        int full = 34 * ChzzkClient.CLIP_PAGE_SIZE;
+        service.getAllClips();
+
+        expire(service, "clipsCache");
+        int from = chzzk.clipCalls.get();
+        chzzk.clipPage = call -> (call - from < 5)
+                ? clipPage((call - from) * ChzzkClient.CLIP_PAGE_SIZE, ChzzkClient.CLIP_PAGE_SIZE, "cursor")
+                : null; // 다섯 장째에서 치지직이 죽는다
+
+        assertEquals(full, service.getAllClips().size());
+        assertTrue("실패로 기록돼야 백오프 후 다시 시도한다", failedAt(service, "clipsCache") > 0);
+
+        LiveFeedService.ClipLookup lookup = service.findClip("clip-1500");
+        assertNotNull(lookup.getClip());
+        assertTrue(lookup.isComplete());
+    }
+
+    /** 홈만 본 목록(100개)을 갱신할 때 전량을 받을 이유는 없다 */
+    @Test
+    public void 덜_받은_목록은_그_깊이만큼만_다시_받는다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.clipPage = endlessClipPages();
+        LiveFeedService service = serviceWith(chzzk);
+
+        service.getClips(6);
+        assertEquals(2, chzzk.clipCalls.get());
+
+        expire(service, "clipsCache");
+        LiveFeedService.ClipFeed feed = service.getClips(6);
+
+        assertEquals("받아 둔 두 장만큼만 다시", 4, chzzk.clipCalls.get());
+        assertEquals(2 * ChzzkClient.CLIP_PAGE_SIZE, feed.size());
+    }
+
+    /** 갱신이 예약된 사이 다른 요청이 목록을 늘렸으면, 갱신이 그것을 얕은 목록으로 덮지 않는다 */
+    @Test
+    public void 갱신이_그사이_늘린_목록을_줄이지_않는다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.clipPage = endlessClipPages();
+        HeldRefreshes held = new HeldRefreshes();
+        LiveFeedService service = serviceWith(chzzk, held);
+
+        service.getClips(6);
+        expire(service, "clipsCache");
+        service.getClips(6);                  // 100개 깊이의 갱신이 예약된다
+        assertEquals(1, held.queued.size());
+
+        service.getAllClips();                // 그사이 상세·사이트맵이 전량으로 늘린다
+        held.runAll();
+
+        assertEquals(LiveFeedService.CLIP_MAX, service.getAllClips().size());
+    }
+
+    /** 실행기가 내려간 뒤(톰캣 종료 중)에도 요청은 만료값으로 답한다 */
+    @Test
+    public void 갱신을_예약할_수_없어도_만료값으로_답한다() throws Exception {
+        FakeChzzk chzzk = new FakeChzzk();
+        chzzk.liveStatus = liveStatus(true);
+        LiveFeedService service = serviceWith(chzzk, task -> {
+            throw new java.util.concurrent.RejectedExecutionException("shut down");
+        });
+
+        // 첫 수신은 요청이 직접 — 실행기를 거치지 않는다
+        assertNotNull(service.getLiveStatus());
+        expire(service, "liveStatusCache");
+
+        Map<String, Object> status = service.getLiveStatus();
+        assertNotNull(status);
+        assertEquals(Boolean.TRUE, status.get("isLive"));
+    }
+
     private static ListAppender<ILoggingEvent> captureLog() {
         ListAppender<ILoggingEvent> appender = new ListAppender<ILoggingEvent>();
         appender.start();
@@ -732,12 +902,51 @@ public class LiveFeedServiceTest {
         }
     }
 
+    /**
+     * 뒤의 갱신을 그 자리에서 돌린다 — 만료 뒤 첫 호출이 곧바로 새 값을 보여 주므로
+     * 갱신 결과를 따지는 테스트가 기다릴 필요가 없다. 기다리지 않음 자체는 HeldRefreshes 로
+     */
     private static LiveFeedService serviceWith(FakeChzzk chzzk) throws Exception {
+        return serviceWith(chzzk, Runnable::run);
+    }
+
+    private static LiveFeedService serviceWith(FakeChzzk chzzk, Executor refresher) throws Exception {
         LiveFeedService service = new LiveFeedService();
         Field field = LiveFeedService.class.getDeclaredField("chzzk");
         field.setAccessible(true);
         field.set(service, chzzk);
+
+        Field executor = LiveFeedService.class.getDeclaredField("refresher");
+        executor.setAccessible(true);
+        executor.set(service, refresher);
+
+        // 테스트마다 만든 서비스의 기본 스레드를 남기지 않는다
+        service.destroy();
         return service;
+    }
+
+    /** 예약된 갱신을 쌓아만 두는 실행기 — "요청은 기다리지 않았다" 를 보이려고 */
+    private static final class HeldRefreshes implements Executor {
+        final List<Runnable> queued = new ArrayList<Runnable>();
+
+        @Override
+        public synchronized void execute(Runnable task) {
+            queued.add(task);
+        }
+
+        synchronized void runAll() {
+            List<Runnable> tasks = new ArrayList<Runnable>(queued);
+            queued.clear();
+            for (Runnable task : tasks) {
+                task.run();
+            }
+        }
+    }
+
+    /** firstCall 번째 호출부터 pages 장을 주는 유한 목록 — 갱신이 처음부터 다시 받는 모습 */
+    private static IntFunction<ChzzkClient.ClipPage> finiteClipPagesFrom(int firstCall, int pages) {
+        IntFunction<ChzzkClient.ClipPage> finite = finiteClipPages(pages);
+        return call -> finite.apply(call - firstCall);
     }
 
     /** 가장 긴 TTL(10분)·백오프(30초)보다 충분히 과거 */
