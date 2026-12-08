@@ -12,7 +12,7 @@
 function thumbnailHtml(url, alt) {
     const src = YetiUtil.attrUrl(url);
     if (!src) return '';
-    return '<img src="' + src + '" alt="' + YetiUtil.escapeHtml(alt) + '" loading="lazy">';
+    return '<img src="' + src + '" alt="' + YetiUtil.escapeHtml(alt) + '" loading="lazy" decoding="async">';
 }
 
 /** 썸네일 대체 자리. 19금이면 이유 표시 */

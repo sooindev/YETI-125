@@ -62,6 +62,25 @@
     // 첫 페인트 전 확정
     apply(storedMode());
 
+    // 사용자가 바꿀 때 — 요소별 transition 을 끄고(common.css .theme-switching)
+    // 지원하면 화면 전체를 한 장으로 교차 페이드한다
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+    function switchTo(mode) {
+        function run() {
+            root.classList.add('theme-switching');
+            apply(mode);
+            void getComputedStyle(root).color;   // 새 색을 transition 없이 확정
+            requestAnimationFrame(function () {
+                requestAnimationFrame(function () { root.classList.remove('theme-switching'); });
+            });
+        }
+        if (document.startViewTransition && !(reduceMotion && reduceMotion.matches)) {
+            document.startViewTransition(run);
+        } else {
+            run();
+        }
+    }
+
     // 인트로 텍스트만 폰트를 기다린다. 대상은 Anton + JetBrains Mono(1.1KB)뿐 —
     // Noto Sans KR(90.8KB)까지 기다리면 문이 늦게 열린다
     var FONTS_TIMEOUT_MS = 1500;
@@ -107,7 +126,7 @@
                 if (mode === 'system') localStorage.removeItem(KEY);
                 else localStorage.setItem(KEY, mode);
             } catch (e) {}
-            apply(mode);
+            switchTo(mode);
         },
         // 시스템 → 라이트 → 다크 → 시스템
         toggle: function () {
@@ -119,7 +138,7 @@
     if (window.matchMedia) {
         var mq = window.matchMedia('(prefers-color-scheme: dark)');
         var onChange = function () {
-            if (storedMode() === 'system') apply('system');
+            if (storedMode() === 'system') switchTo('system');
         };
         if (mq.addEventListener) mq.addEventListener('change', onChange);
         else if (mq.addListener) mq.addListener(onChange);

@@ -2,6 +2,9 @@
 
 .scroll-animate {
     opacity: 0;
+}
+/* 곧 보일 것만 미리 GPU 층으로 — 등장이 끝나면 scroll-animations.js 가 클래스를 떼어 풀어 준다 */
+.scroll-animate.reveal-ready {
     will-change: opacity, transform;
 }
 .scroll-animate.is-visible {

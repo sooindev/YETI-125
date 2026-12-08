@@ -1,0 +1,604 @@
+/*
+  리퀴드 글래스 — 사이트 재질 층. 각 페이지 CSS 뒤에 마지막으로 얹는다.
+
+  원칙 — 유리는 "떠 있는 것" 에만 쓴다.
+    · 유리   : 상단 메뉴(lg-navbar)·로고·테마 버튼, 모달, 토스트, 방송 썸네일 위의 버튼.
+               메뉴·정렬·토스트의 굴절은 liquidglass.dev 엔진(js/vendor/liquidglass, MIT).
+    · 지면   : 카드·패널·목록은 유리가 아니다. 종이처럼 불투명하고, 그림자로만 떠 있다.
+               모든 것을 유리로 만들면 아무것도 유리로 보이지 않는다.
+
+  그림자 — 빛은 왼쪽 위에서. 그림자는 두 겹: 바로 밑의 짙고 좁은 접지 그림자 + 넓고 옅은 주변 그림자.
+           색은 중립(남색 기운의 검정). 색깔 있는 발광 그림자는 쓰지 않는다.
+  사진 — 프로필 사진, 클립·다시보기 썸네일은 사용자 요청으로 원본 그대로 둔다.
+
+  변수 — 이 파일은 --gl-*, 라이브러리 테마는 --lg-*.
+*/
+
+/* ---- 토큰 ---------------------------------------------------- */
+:root {
+    --frost-rgb: 78, 168, 216;
+    --rose-rgb:  236, 127, 169;
+
+    /* 지면 */
+    --gl-paper:      rgba(255, 255, 255, 0.92);
+    --gl-paper-line: rgba(28, 43, 56, 0.09);
+    --gl-line:       rgba(28, 43, 56, 0.08);
+
+    /* 유리(떠 있는 것) */
+    --gl-glass:      rgba(255, 255, 255, 0.58);
+    --gl-glass-hi:   rgba(255, 255, 255, 0.72);
+    --gl-glass-edge: rgba(255, 255, 255, 0.85);
+    --gl-glass-dark: rgba(14, 22, 30, 0.34);     /* 사진 위 칩 */
+    --gl-blur: 20px;
+    --gl-sat:  170%;
+
+    /* 그림자 — 접지 + 주변 */
+    --gl-sh-rest:
+        0 0.5px 1px rgba(16, 26, 36, 0.06),
+        0 1px 3px rgba(16, 26, 36, 0.05),
+        0 6px 16px -10px rgba(16, 26, 36, 0.14);
+    --gl-sh-raise:
+        0 1px 1.5px rgba(16, 26, 36, 0.07),
+        0 3px 8px -2px rgba(16, 26, 36, 0.07),
+        0 14px 28px -14px rgba(16, 26, 36, 0.2);
+    --gl-sh-float:
+        0 1px 2px rgba(16, 26, 36, 0.08),
+        0 6px 14px -6px rgba(16, 26, 36, 0.14),
+        0 22px 44px -22px rgba(16, 26, 36, 0.24);
+    --gl-sh-modal:
+        0 2px 4px rgba(16, 26, 36, 0.08),
+        0 24px 48px -16px rgba(16, 26, 36, 0.28),
+        0 60px 100px -40px rgba(16, 26, 36, 0.3);
+    /* 유리 가장자리 — 위쪽 얇은 반사, 아래쪽 더 얇은 굴절광 */
+    --gl-glass-inset:
+        inset 0 1px 0 var(--gl-glass-edge),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.4),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.35);
+
+    --r-sm: 8px;
+    --r-md: 14px;
+    --r-lg: 20px;
+    --r-pill: 999px;
+
+    --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+:root[data-theme="dark"] {
+    --frost-rgb: 92, 184, 232;
+    --rose-rgb:  240, 143, 182;
+
+    --gl-paper:      rgba(24, 36, 47, 0.92);
+    --gl-paper-line: rgba(255, 255, 255, 0.07);
+    --gl-line:       rgba(255, 255, 255, 0.07);
+
+    --gl-glass:      rgba(22, 33, 44, 0.58);
+    --gl-glass-hi:   rgba(26, 38, 50, 0.78);
+    --gl-glass-edge: rgba(255, 255, 255, 0.16);
+    --gl-glass-dark: rgba(0, 0, 0, 0.4);
+
+    --gl-sh-rest:
+        0 0.5px 1px rgba(0, 0, 0, 0.3),
+        0 1px 3px rgba(0, 0, 0, 0.24),
+        0 6px 16px -10px rgba(0, 0, 0, 0.5);
+    --gl-sh-raise:
+        0 1px 1.5px rgba(0, 0, 0, 0.32),
+        0 3px 8px -2px rgba(0, 0, 0, 0.3),
+        0 14px 28px -14px rgba(0, 0, 0, 0.6);
+    --gl-sh-float:
+        0 1px 2px rgba(0, 0, 0, 0.35),
+        0 6px 14px -6px rgba(0, 0, 0, 0.4),
+        0 22px 44px -22px rgba(0, 0, 0, 0.6);
+    --gl-sh-modal:
+        0 2px 4px rgba(0, 0, 0, 0.35),
+        0 24px 48px -16px rgba(0, 0, 0, 0.6),
+        0 60px 100px -40px rgba(0, 0, 0, 0.6);
+    --gl-glass-inset:
+        inset 0 1px 0 var(--gl-glass-edge),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.05),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --frost-rgb: 92, 184, 232;
+        --rose-rgb:  240, 143, 182;
+
+        --gl-paper:      rgba(24, 36, 47, 0.92);
+        --gl-paper-line: rgba(255, 255, 255, 0.07);
+        --gl-line:       rgba(255, 255, 255, 0.07);
+
+        --gl-glass:      rgba(22, 33, 44, 0.58);
+        --gl-glass-hi:   rgba(26, 38, 50, 0.78);
+        --gl-glass-edge: rgba(255, 255, 255, 0.16);
+        --gl-glass-dark: rgba(0, 0, 0, 0.4);
+
+        --gl-sh-rest:
+            0 0.5px 1px rgba(0, 0, 0, 0.3),
+            0 1px 3px rgba(0, 0, 0, 0.24),
+            0 6px 16px -10px rgba(0, 0, 0, 0.5);
+        --gl-sh-raise:
+            0 1px 1.5px rgba(0, 0, 0, 0.32),
+            0 3px 8px -2px rgba(0, 0, 0, 0.3),
+            0 14px 28px -14px rgba(0, 0, 0, 0.6);
+        --gl-sh-float:
+            0 1px 2px rgba(0, 0, 0, 0.35),
+            0 6px 14px -6px rgba(0, 0, 0, 0.4),
+            0 22px 44px -22px rgba(0, 0, 0, 0.6);
+        --gl-sh-modal:
+            0 2px 4px rgba(0, 0, 0, 0.35),
+            0 24px 48px -16px rgba(0, 0, 0, 0.6),
+            0 60px 100px -40px rgba(0, 0, 0, 0.6);
+        --gl-glass-inset:
+            inset 0 1px 0 var(--gl-glass-edge),
+            inset 0 -0.5px 0 rgba(255, 255, 255, 0.05),
+            inset 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+    }
+}
+
+/* body 바탕이 불투명하면 common.css 의 옅은 하늘·분홍 번짐(body::before)을 덮는다 — 바탕은 html 이 맡는다 */
+body { background: transparent; }
+
+/* ---- 컴포넌트 테마 — liquidglass.dev 의 --lg-* ---------------- */
+:root {
+    --lg-accent: var(--frost-deep);
+    --lg-focus: var(--frost);
+    --lg-text: var(--bone);
+    --lg-text-muted: var(--bone-dim);
+    --lg-on-glass: var(--bone);
+    --lg-surface: transparent;
+    --lg-track: rgba(28, 43, 56, 0.06);
+    --lg-tint: rgba(255, 255, 255, 0.3);
+    --lg-tint-strong: rgba(255, 255, 255, 0.62);
+    --lg-indicator: rgba(255, 255, 255, 0.92);
+    --lg-shadow-1: 0 0.5px 1px rgba(16, 26, 36, 0.1), 0 2px 6px -1px rgba(16, 26, 36, 0.16);
+    --lg-shadow-2: var(--gl-sh-float);
+    --lg-fallback: blur(20px) saturate(170%);
+    --lg-toast-top: calc(var(--head-total) + 10px);
+}
+:root[data-theme="dark"] {
+    --lg-track: rgba(255, 255, 255, 0.06);
+    --lg-tint: rgba(18, 28, 38, 0.4);
+    --lg-tint-strong: rgba(18, 28, 38, 0.78);
+    --lg-indicator: rgba(255, 255, 255, 0.15);
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --lg-track: rgba(255, 255, 255, 0.06);
+        --lg-tint: rgba(18, 28, 38, 0.4);
+        --lg-tint-strong: rgba(18, 28, 38, 0.78);
+        --lg-indicator: rgba(255, 255, 255, 0.15);
+    }
+}
+
+/* ---- 유리 재질 — 떠 있는 것만 -------------------------------- */
+.logo,
+.theme-toggle,
+lg-navbar.site-nav:not(:defined) {
+    background: var(--gl-glass);
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat));
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat));
+    box-shadow: var(--gl-glass-inset), var(--gl-sh-float);
+}
+/* 내려가면 글자가 비치므로 한 단계 진하게 */
+.header.is-stuck .logo,
+.header.is-stuck .theme-toggle { background: var(--gl-glass-hi); }
+
+/* 블러를 못 하는 브라우저 — 거의 불투명하게 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root {
+        --gl-glass: var(--surface-blur-2);
+        --gl-glass-hi: var(--surface-blur-2);
+    }
+}
+
+/* 투명도 줄이기 */
+@media (prefers-reduced-transparency: reduce) {
+    :root {
+        --gl-glass: var(--ink-raise);
+        --gl-glass-hi: var(--ink-raise);
+        --gl-paper: var(--ink-raise);
+    }
+    .logo, .theme-toggle, .modal, .modal-content, .toast,
+    .live-thumb-cta {
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+    }
+}
+
+/* ---- 상단바 — 로고 · 메뉴 · 테마 ------------------------------ */
+.header {
+    padding: calc(var(--safe-top) + 10px) var(--gutter) 0;
+    /* common.css 의 will-change: transform 은 고정 요소의 기준 상자를 만든다 —
+       모바일 하단 탭바가 상단바 안에 갇히므로 끈다 */
+    will-change: auto;
+}
+.header.is-stuck {
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-bottom-color: transparent;
+}
+.header-inner,
+.header-container {
+    height: calc(var(--head-h) - 16px);
+    max-width: calc(var(--shell) - 2 * var(--gutter));
+    padding: 0;
+    gap: 12px;
+}
+
+.logo {
+    height: 100%;
+    align-items: center;
+    padding: 0 18px 0 22px;
+    border-radius: var(--r-pill);
+    transition: background-color var(--t-fast), transform 0.2s var(--ease-out);
+}
+.logo:hover { opacity: 1; }
+.logo:active { transform: scale(0.97); }
+.logo-sub {
+    border-radius: 4px;
+    padding: 1px 6px;
+}
+
+lg-navbar.site-nav {
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: var(--r-pill);
+    color: var(--bone-dim);
+}
+/* 링크와 렌즈 안 복사본은 글자 모양이 같아야 겹친다 */
+lg-navbar.site-nav > a,
+lg-navbar.site-nav .lg-nav__copy > span {
+    display: inline-flex;
+    align-items: center;
+    height: 44px;
+    padding: 0 18px;
+    border-radius: 22px;
+    font-family: var(--f-mono);
+    font-size: 0.76rem;
+    font-weight: 500;
+    line-height: 44px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+lg-navbar.site-nav > a { transition: color var(--t-fast); }
+lg-navbar.site-nav > a:hover { color: var(--bone); }
+lg-navbar.site-nav .lg-nav__copy { gap: 2px; padding: 4px; }
+lg-navbar.site-nav .lg-nav__copy > span { color: var(--bone); font-weight: 600; }
+lg-navbar.site-nav:not(:defined) > a[aria-current="page"] {
+    color: var(--bone);
+    background: var(--gl-paper);
+    box-shadow: var(--lg-shadow-1);
+}
+
+.theme-toggle {
+    width: 52px; height: 52px;
+    margin: 0;
+    border: none;
+    border-radius: 50%;
+    color: var(--bone-dim);
+    transition: color var(--t-fast), background-color var(--t-fast), transform 0.2s var(--ease-out);
+}
+.theme-toggle:hover { color: var(--bone); border-color: transparent; }
+.theme-toggle:active { transform: scale(0.94); }
+
+/* 햄버거는 하단 탭바로 대체 — 마크업에서도 뺐다 */
+.mobile-menu-btn { display: none !important; }
+
+/* ---- 버튼 — 지면 위의 버튼. 유리 아님 --------------------------- */
+.btn {
+    border-radius: var(--r-md);
+    border: 1px solid var(--gl-paper-line);
+    background: var(--gl-paper);
+    color: var(--bone);
+    box-shadow: var(--gl-sh-rest);
+    isolation: isolate;
+    transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast),
+                box-shadow var(--t-fast), transform 0.12s var(--ease-out);
+}
+/* 아래에서 차오르던 색 채움은 끈다 */
+.btn::before { display: none; }
+.btn:hover {
+    color: var(--bone);
+    border-color: var(--ink-line-2);
+    box-shadow: var(--gl-sh-raise);
+}
+.btn:active {
+    transform: translateY(1px);
+    box-shadow: 0 0.5px 1px rgba(16, 26, 36, 0.1);
+}
+.btn-primary {
+    color: #fff;
+    border-color: transparent;
+    background: var(--frost);
+    /* 위쪽 한 줄 반사 — 칠한 판이 아니라 두께가 있는 판 */
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.08), var(--gl-sh-rest);
+}
+.btn-primary:hover {
+    color: #fff;
+    border-color: transparent;
+    background: var(--frost-deep);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.1), var(--gl-sh-raise);
+}
+:root[data-theme="dark"] .btn-primary:hover { background: #4aa6d6; }
+.btn:hover .btn-arrow { transform: translateX(3px); }
+.btn:focus-visible { outline: 2px solid var(--frost); outline-offset: 3px; }
+
+/* ---- 카드 — 클립·다시보기. 종이 한 장 --------------------------- */
+.clip-card,
+.video-card {
+    border-radius: var(--r-lg);
+    border: 1px solid var(--gl-paper-line);
+    background: var(--gl-paper);
+    box-shadow: var(--gl-sh-rest);
+    transition: border-color 0.25s var(--ease-out), transform 0.25s var(--ease-out);
+}
+/* 들뜬 그림자는 따로 깔아 두고 opacity 만 바꾼다 — box-shadow 자체를 transition 하면
+   흐린 그림자를 매 프레임 다시 칠한다. 그림자가 잘리지 않게 카드는 overflow 를 풀고,
+   모서리 자르기는 썸네일(이미 overflow: hidden)이 맡는다 — 보이는 모양은 같다 */
+.clip-card::after,
+.video-card::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow: var(--gl-sh-raise);
+    opacity: 0;
+    transition: opacity 0.25s var(--ease-out);
+    pointer-events: none;
+}
+.clip-thumbnail,
+.video-thumbnail { border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0; }
+.clip-card:hover,
+.video-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--ink-line-2);
+    box-shadow: var(--gl-sh-rest);
+}
+.clip-card:hover::after,
+.video-card:hover::after { opacity: 1; }
+.clip-info,
+.video-info { border-top-color: var(--gl-line); }
+.clip-meta,
+.video-meta { border-top-color: var(--gl-line); }
+
+/* 클립·다시보기 썸네일(사진·재생 시간·재생 버튼·hover 확대)은 원본 그대로 — media-card.css.
+   위에서 준 것은 카드 모서리에 맞춘 위쪽 둥근 자르기뿐(예전엔 카드가 잘랐다) */
+
+/* ---- 스크롤 등장 — scroll-animations.css 와 짝 -------------------
+   이 파일은 맨 마지막에 실려 위의 카드 transition(테두리·들뜸)이 등장 transition 을 덮었다 —
+   그러면 opacity 가 0→1 로 한 번에 튀고 0.25초만 올라와 끊겨 보인다.
+   등장하는 동안에는 등장 transition 을 쓰고, 끝나면 scroll-animations.js 가 등장 클래스를
+   떼어 원래(호버) transition 으로 돌아간다 */
+.scroll-animate.fade-in {
+    transition: opacity 0.8s var(--ease), border-color 0.25s var(--ease-out);
+}
+.scroll-animate.slide-up {
+    transition: opacity 0.8s var(--ease), transform 0.8s var(--ease), border-color 0.25s var(--ease-out);
+}
+.scroll-animate.scale-in {
+    transition: opacity 0.7s var(--ease), transform 0.7s var(--ease), border-color 0.25s var(--ease-out);
+}
+
+/* ---- 홈 --------------------------------------------------- */
+.status-block .status-tag { border-radius: 6px; }
+.hero-id-avatar { border-radius: 50%; }
+
+.live-thumb {
+    border: none;
+    border-radius: var(--r-lg);
+    box-shadow: var(--gl-sh-raise);
+}
+.live-thumb-cta {
+    z-index: 3;
+    border-radius: var(--r-pill);
+    background: var(--gl-glass-dark);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(14px) saturate(160%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 4px 12px -4px rgba(0, 0, 0, 0.35);
+}
+
+.community-slab {
+    border-radius: var(--r-lg);
+    border: 1px solid var(--gl-paper-line);
+    background: var(--gl-paper);
+    box-shadow: var(--gl-sh-rest);
+    overflow: hidden;
+    transition: box-shadow 0.25s var(--ease-out), border-color 0.25s var(--ease-out);
+}
+.community-slab:hover { border-color: var(--ink-line-2); box-shadow: var(--gl-sh-raise); }
+
+/* ---- 클립 아카이브 ------------------------------------------ */
+.clips-search {
+    border-radius: var(--r-md);
+    border-color: var(--gl-paper-line);
+    background: var(--gl-paper);
+    box-shadow: var(--gl-sh-rest);
+    overflow: hidden;
+}
+.clips-search:focus-within {
+    border-color: var(--frost);
+    box-shadow: 0 0 0 3px rgba(var(--frost-rgb), 0.18), var(--gl-sh-rest);
+}
+
+/* 정렬 — lg-segmented. 렌즈 안 복사본은 --lg-surface 위에 그려진다(투명하면 글자가 두 겹) */
+lg-segmented.clips-sort {
+    --lg-surface: var(--ink-raise);
+    --lg-radius: var(--r-md);
+    --lg-radius-sm: 10px;
+    border: none;
+    border-radius: var(--r-md);
+    padding: 4px;
+    gap: 2px;
+    background: var(--lg-track);
+    box-shadow: inset 0 1px 2px rgba(16, 26, 36, 0.06);
+}
+.clips-sort .lg-seg__option,
+.clips-sort .clips-sort-btn,
+.clips-sort .clips-sort-btn + .clips-sort-btn {
+    height: 38px;
+    min-width: 0;
+    padding: 0 20px;
+    border: none;
+    border-radius: 10px;
+    font-family: var(--f-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 38px;
+    letter-spacing: 0.14em;
+    color: var(--bone-dim);
+    background: transparent;
+}
+.clips-sort .clips-sort-btn.is-active { background: transparent; color: var(--bone-dim); }
+.clips-sort .clips-sort-btn:hover { color: var(--bone); }
+.clips-sort .lg-refract { gap: 2px; padding: 4px; }
+.clips-sort .lg-refract .lg-seg__option { color: var(--bone); }
+lg-segmented.clips-sort:not(:defined) .clips-sort-btn.is-active {
+    color: var(--bone);
+    background: var(--ink-raise);
+    box-shadow: var(--lg-shadow-1);
+}
+
+/* 클립 상세 썸네일(.clip-detail-media)도 원본 그대로 — clips.css */
+
+/* ---- 일정 -------------------------------------------------- */
+.sched-grid {
+    border-radius: var(--r-lg);
+    border-color: var(--gl-paper-line);
+    box-shadow: var(--gl-sh-rest);
+    overflow: hidden;
+}
+.fc .fc-button,
+.fc .fc-button-primary { border-radius: var(--r-sm); }
+.fc .fc-button-group > .fc-button:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
+.fc .fc-button-group > .fc-button:last-child  { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.fc .fc-daygrid-event { border-radius: 4px; }
+.fc .fc-popover {
+    border-radius: var(--r-md);
+    overflow: hidden;
+    box-shadow: var(--gl-sh-float);
+}
+.upcoming-date { border-radius: var(--r-sm); }
+.upcoming-type { border-radius: 4px; }
+
+/* ---- 프로필 ------------------------------------------------ */
+/* 프로필 사진(.profile-portrait)은 info.css 원본 그대로 둔다 — 모서리·그림자·태그 모두 손대지 않음 */
+.quick-social-btn { border-radius: 50%; }
+.spec-grid { border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--gl-sh-rest); }
+.about-slab { border-radius: var(--r-lg); box-shadow: var(--gl-sh-rest); }
+
+/* ---- 모달 — 떠 있는 유리 ------------------------------------- */
+.modal {
+    background: rgba(10, 16, 22, 0.28);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+:root[data-theme="dark"] .modal { background: rgba(0, 0, 0, 0.5); }
+.modal-content {
+    border: none;
+    border-radius: var(--r-lg);
+    background: var(--gl-glass-hi);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(28px) saturate(170%);
+    box-shadow: var(--gl-glass-inset), var(--gl-sh-modal);
+}
+.modal-close {
+    border: none;
+    border-radius: 50%;
+    background: rgba(var(--shadow-rgb), 0.06);
+    transition: color var(--t-fast), background-color var(--t-fast);
+}
+.modal-close:hover { color: var(--bone); background: rgba(var(--shadow-rgb), 0.12); }
+:root[data-theme="dark"] .modal-close { background: rgba(255, 255, 255, 0.08); }
+.clip-modal-frame {
+    border: none;
+    border-radius: var(--r-md);
+    overflow: hidden;
+}
+
+/* ---- 토스트 ------------------------------------------------ */
+/* 라이브러리 토스트 toast() — js/core/glass.js */
+lg-toast {
+    font-family: var(--f-kr);
+    font-size: 0.86rem;
+}
+lg-toast[data-type="success"] .lg-toast__icon { color: var(--t-chat); }
+lg-toast[data-type="error"] .lg-toast__icon   { color: var(--rose-deep); }
+
+/* 모듈을 못 싣는 브라우저의 #toast */
+.toast {
+    border: none;
+    border-left: none;
+    border-radius: var(--r-md);
+    padding: 13px 20px 13px 36px;
+    background: var(--gl-glass-hi);
+    -webkit-backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat));
+    backdrop-filter: blur(var(--gl-blur)) saturate(var(--gl-sat));
+    box-shadow: var(--gl-glass-inset), var(--gl-sh-float);
+}
+.toast::before {
+    content: "";
+    position: absolute;
+    left: 18px; top: 50%;
+    width: 7px; height: 7px;
+    margin-top: -3.5px;
+    border-radius: 50%;
+    background: var(--frost);
+}
+.toast.error::before   { background: var(--t-collab); }
+.toast.success::before { background: var(--t-chat); }
+
+/* ---- 좁은 화면 -------------------------------------------- */
+@media (max-width: 720px) {
+    .header { padding-left: 12px; padding-right: 12px; }
+    .header-inner,
+    .header-container { max-width: none; justify-content: space-between; }
+    .logo { padding: 0 14px 0 18px; }
+    .theme-toggle {
+        width: 48px; height: 48px;
+        margin: 0;
+        color: var(--bone);
+    }
+
+    /* 메뉴 — 엄지가 닿는 화면 아래의 떠 있는 탭바 */
+    lg-navbar.site-nav {
+        position: fixed;
+        left: 50%;
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+        transform: translateX(-50%);
+        z-index: 1001;
+    }
+    lg-navbar.site-nav > a,
+    lg-navbar.site-nav .lg-nav__copy > span {
+        height: 48px;
+        line-height: 48px;
+        padding: 0 13px;
+        border-radius: 24px;
+        font-size: 0.7rem;
+        letter-spacing: 0.08em;
+    }
+    /* 탭바에 가리지 않게 */
+    .footer { padding-bottom: calc(48px + 72px + env(safe-area-inset-bottom, 0px)); }
+    .toast { --toast-offset: calc(92px + env(safe-area-inset-bottom, 0px)); }
+
+    /* common.css 가 모바일 버튼을 전체 폭으로 — 모서리도 같이 */
+    .btn { border-radius: var(--r-md); }
+}
+
+@media (max-width: 560px) {
+    /* 정렬 버튼이 폭에 맞춰 늘어난다. 렌즈 안 복사본도 같이 늘려야 글자가 겹친다 */
+    .clips-sort .lg-seg__option { flex: 1; }
+}
+
+/* 터치 기기 — hover 들뜸은 손가락을 뗀 뒤에도 남는다 */
+@media (hover: none) {
+    .clip-card:hover,
+    .video-card:hover { transform: none; }
+    .clip-card:hover::after,
+    .video-card:hover::after { opacity: 0; }
+}

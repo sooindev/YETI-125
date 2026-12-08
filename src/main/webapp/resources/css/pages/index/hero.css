@@ -178,11 +178,26 @@ main { padding-top: var(--head-total); }
     width: 8px; height: 8px;
     background: var(--frost);
     border-radius: 50%;
+    position: relative;
     animation: live-pulse 1.4s ease-in-out infinite;
 }
+/* 퍼지는 고리 — box-shadow 를 움직이면 매 프레임 다시 칠한다. 고리를 따로 두고
+   transform·opacity 만 움직여 합성기에서 돈다(8px 점 + 7px 고리 = 2.75배) */
+.live-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--frost-glow);
+    animation: live-ring 1.4s ease-in-out infinite;
+}
 @keyframes live-pulse {
-    0%, 100% { opacity: 1; box-shadow: 0 0 0 0 var(--frost-glow); }
-    50%      { opacity: 0.5; box-shadow: 0 0 0 7px transparent; }
+    0%, 100% { opacity: 1; }
+    50%      { opacity: 0.5; }
+}
+@keyframes live-ring {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50%      { transform: scale(2.75); opacity: 0; }
 }
 /* 방송 제목만 길이를 모르는 실데이터 — 워드마크용 .display 를 쓰지 않는다.
    Anton 은 한글 글리프가 없어 폴백이 걸리고, uppercase 는 영문만 바꾸며,

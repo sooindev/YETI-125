@@ -70,6 +70,9 @@
   <link rel="stylesheet" href="/resources/css/components/clip-modal.css">
   <link rel="stylesheet" href="/resources/css/pages/clips.css">
   <link rel="stylesheet" href="/resources/css/base/scroll-animations.css">
+  <%-- 리퀴드 글래스 재질 — 페이지 CSS 뒤에 와야 덮는다 --%>
+  <link rel="stylesheet" href="/resources/css/base/liquid-glass.css">
+  <script type="module" src="/resources/js/core/glass.js"></script>
 </head>
 <body>
 
@@ -112,10 +115,11 @@
           <button type="submit" class="clips-search-btn" aria-label="검색">↵</button>
         </form>
 
-        <div class="clips-sort" role="group" aria-label="정렬">
-          <button type="button" class="clips-sort-btn is-active" data-sort="popular">인기순</button>
-          <button type="button" class="clips-sort-btn" data-sort="latest">최신순</button>
-        </div>
+        <%-- lg-segmented — 라디오 그룹 역할과 화살표 키는 라이브러리가 붙인다. 정렬 상태는 clips.js --%>
+        <lg-segmented class="clips-sort" label="정렬" value="popular">
+          <button type="button" class="clips-sort-btn is-active" data-sort="popular" value="popular">인기순</button>
+          <button type="button" class="clips-sort-btn" data-sort="latest" value="latest">최신순</button>
+        </lg-segmented>
       </div>
 
       <p id="clipsCount" class="clips-count" hidden></p>

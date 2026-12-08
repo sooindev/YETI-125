@@ -74,18 +74,33 @@ function syncControls() {
     $('.clips-sort-btn').each(function() {
         $(this).toggleClass('is-active', $(this).attr('data-sort') === archiveSort);
     });
+
+    // 정렬 렌즈(lg-segmented). 모듈보다 먼저 돌 수 있어 속성도 같이 적는다 — 붙을 때 속성을 읽는다
+    const seg = document.querySelector('lg-segmented.clips-sort');
+    if (seg) {
+        seg.setAttribute('value', archiveSort);
+        if (seg.buttons) seg.value = archiveSort;
+    }
 }
 
 function initControls() {
-    $('.clips-sort-btn').on('click', function() {
-        const sort = $(this).attr('data-sort');
-        if (sort === archiveSort) return;
+    function applySort(sort) {
+        if (!sort || sort === archiveSort) return;
 
         archiveSort = sort;
         syncControls();
         writeStateToUrl();
         archiveRetried = false;
         loadArchive(false);
+    }
+
+    $('.clips-sort-btn').on('click', function() {
+        applySort($(this).attr('data-sort'));
+    });
+    // 화살표 키로 옮기면 클릭 없이 change 만 온다. 클릭과 겹쳐 와도 applySort 가 한 번만 반영한다
+    $('.clips-sort').on('change', function(e) {
+        const detail = e.originalEvent && e.originalEvent.detail;
+        if (detail && detail.value) applySort(detail.value);
     });
 
     // 폼 제출 가로채기 — 못 가로채도 페이지가 다시 뜰 뿐 결과는 같다

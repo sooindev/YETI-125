@@ -43,6 +43,9 @@
 <jsp:include page="/WEB-INF/views/layout/head-assets.jsp"/>
   <link rel="stylesheet" href="/resources/css/base/common.css">
   <link rel="stylesheet" href="/resources/css/pages/error.css">
+  <%-- 리퀴드 글래스 재질 — 페이지 CSS 뒤에 와야 덮는다 --%>
+  <link rel="stylesheet" href="/resources/css/base/liquid-glass.css">
+  <script type="module" src="/resources/js/core/glass.js"></script>
 </head>
 <body>
 

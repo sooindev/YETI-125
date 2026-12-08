@@ -1,12 +1,7 @@
 /* 공용 스크립트 — 상단바, 모달, 토스트, YetiUtil */
 
 $(document).ready(function() {
-    // aria-expanded 도 갱신 — 버튼 모양만으로는 스크린 리더가 못 읽는다
-    $('.mobile-menu-btn').on('click', function() {
-        var opened = $('.nav').toggleClass('active').hasClass('active');
-        $(this).toggleClass('active').attr('aria-expanded', opened ? 'true' : 'false');
-    });
-
+    // 모바일 메뉴는 하단 탭바(lg-navbar)라 여닫는 코드가 없다
     initHeaderScrollState();
 });
 
@@ -173,6 +168,12 @@ $(document).on('keydown', function(e) {
 let toastTimer = null;
 
 function showToast(message, type) {
+    // 유리 토스트(js/core/glass.js)가 실렸으면 그쪽으로. 모듈을 못 싣는 브라우저만 아래 #toast
+    if (window.YetiGlass) {
+        window.YetiGlass.toast(message, type);
+        return;
+    }
+
     const $toast = $('#toast');
     $toast.text(message)
         .removeClass('success error')

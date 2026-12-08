@@ -111,6 +111,9 @@
   <link rel="stylesheet" href="/resources/css/pages/index/modal.css">
   <link rel="stylesheet" href="/resources/css/features/door-intro.css">
   <link rel="stylesheet" href="/resources/css/base/scroll-animations.css">
+  <%-- 리퀴드 글래스 재질 — 페이지 CSS 뒤에 와야 덮는다 --%>
+  <link rel="stylesheet" href="/resources/css/base/liquid-glass.css">
+  <script type="module" src="/resources/js/core/glass.js"></script>
 </head>
 <body>
 

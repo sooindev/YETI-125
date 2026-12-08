@@ -96,6 +96,9 @@
   <%-- scroll-animations.js 와 짝. 없으면 .scroll-animate 가 정의되지 않아
        요소가 처음부터 보인다(index.jsp 와 같은 순서) --%>
   <link rel="stylesheet" href="/resources/css/base/scroll-animations.css">
+  <%-- 리퀴드 글래스 재질 — 페이지 CSS 뒤에 와야 덮는다 --%>
+  <link rel="stylesheet" href="/resources/css/base/liquid-glass.css">
+  <script type="module" src="/resources/js/core/glass.js"></script>
 </head>
 <body>
 

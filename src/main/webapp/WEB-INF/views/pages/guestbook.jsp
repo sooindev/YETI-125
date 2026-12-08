@@ -29,6 +29,9 @@
   <link rel="stylesheet" href="/resources/css/pages/guestbook.css">
   <%-- 카드 등장 효과. guestbook.js 가 observeNewElements() 로 재등록 --%>
   <link rel="stylesheet" href="/resources/css/base/scroll-animations.css">
+  <%-- 리퀴드 글래스 재질 — 페이지 CSS 뒤에 와야 덮는다 --%>
+  <link rel="stylesheet" href="/resources/css/base/liquid-glass.css">
+  <script type="module" src="/resources/js/core/glass.js"></script>
 </head>
 <%-- data-admin 은 삭제 버튼 표시만 결정. 브라우저에서 Y 로 고쳐도
      삭제 요청은 /admin/* 필터에 막힌다 --%>
